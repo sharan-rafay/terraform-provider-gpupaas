@@ -78,13 +78,16 @@ resource "gpupaas_kubernetes_cluster" "demo" {
     # Tags are edited in place, without redeploying the cluster; tags set elsewhere are left alone.
     tags = { team = "platform" }
 
-    # Optional cloud-init for every node of the cluster (one value for the whole cluster, sensitive):
-    # extra_cloud_init = <<-EOT
-    #   #cloud-config
-    #   runcmd:
-    #     - echo "node bootstrapped"
-    # EOT
+    # Optional user data for every node of the cluster (one value for the whole cluster, sensitive). The API takes it
+    # base64-encoded and the provider sends it as written, so encode it here. init.sh holds only the shell commands:
+    # no "#!/bin/bash" line, the platform adds it, and one of your own makes the user data fail (the plan refuses it).
+    # extra_cloud_init = base64encode(file("init.sh"))
   }
+
+  # After a failed day-2 operation the plan can say "No changes", because the platform keeps the requested
+  # configuration. To send it again, set this (or change it) to any new string and apply; the same value does nothing.
+  # Do not use a value that changes on every plan, such as timestamp().
+  # redeploy_trigger = "2026-12-02T15:04:05Z"
 
   timeouts = {
     create = "60m"
@@ -123,6 +126,7 @@ output "node_addresses" {
 ### Optional
 
 - `force_destroy` (Boolean) For partner-level and super administrators only (the `PARTNER_ADMIN` and `SUPER_ADMIN` roles, that is, users with ops-console access). Other users must leave it unset: the platform rejects a forced delete from them. Removes the cluster record even if the platform cannot tear down its infrastructure (`DELETE ...?force=true`). Set it only after checking that no machines are left behind.
+- `redeploy_trigger` (String) Forces the cluster to be redeployed with the configuration as it is now. Set it, or change it, to any string (a timestamp such as `2026-12-02T15:04:05Z` is the usual choice): the next apply sends the full configuration to the platform again and waits for the run, even when nothing else changed. Use it after a failed day-2 operation: the platform keeps the requested configuration, so the plan shows no changes although the cluster is not what you asked for. Changing the value again does it again; the same value does nothing. Removing the attribute does not redeploy. Do not set it to a value that changes on every plan (such as `timestamp()`), which would redeploy on every apply, and do not use it while an operation is still running. It has no effect on a create.
 - `timeouts` (Attributes) Time limits as durations such as `45m`. Defaults: create 60m, update 60m, delete 30m. (see [below for nested schema](#nestedatt--timeouts))
 
 ### Read-Only
@@ -223,7 +227,7 @@ Optional:
 
 - `blueprint` (Attributes) Blueprint applied to the cluster. Defaults to the profile's blueprint. (see [below for nested schema](#nestedatt--spec--blueprint))
 - `contract_term` (String) Billing contract term in months (`0` is on demand). Must be one the profile allows.
-- `extra_cloud_init` (String, Sensitive) Cloud-init user data added to the bootstrap of every node of the cluster (plain text, for example a `#cloud-config` document). It is one value for the whole cluster: the platform has no per-node or per-pool user data. Leave it out to keep the SKU default.
+- `extra_cloud_init` (String, Sensitive) Shell commands run when each node of the cluster is bootstrapped, **base64-encoded**: the API takes it encoded and the provider sends it as written. Encode it in the configuration, for example `base64encode(file("init.sh"))`; a value that is not valid base64 fails the plan. Write only the commands, **without a shebang line** (`#!/bin/bash`): the platform adds the shebang itself and places your commands and its own command after it, so a shebang of your own makes the user data fail and the plan refuses it. It is a script, not a cloud-config document. This differs from the `user_data` of a VM or bare-metal instance, which is plain text. It is one value for the whole cluster: the platform has no per-node or per-pool user data. Leave it out to keep the SKU default.
 - `location` (String) Datacenter the cluster is placed in. Defaults to the profile's datacenter.
 - `networking` (Attributes) Network settings. Defaults come from the profile. Controllers of release v3.1.41 and later place nodes per pool and clear the cluster-level `vpc` and `subnet`: set `network` on each pool instead. (see [below for nested schema](#nestedatt--spec--networking))
 - `tags` (Map of String) Tags for the cluster.
