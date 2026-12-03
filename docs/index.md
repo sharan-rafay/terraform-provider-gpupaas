@@ -25,11 +25,21 @@ terraform {
 }
 
 # All attributes are optional; explicit values override the corresponding
-# environment variables (GPUPAAS_ENDPOINT, GPUPAAS_API_KEY). Endpoint defaults to
+# environment variables (GPUPAAS_ENDPOINT, GPUPAAS_API_KEY, GPUPAAS_ORGANIZATION_ID, GPUPAAS_REQUEST_TIMEOUT, GPUPAAS_INSECURE). Endpoint defaults to
 # https://console.gpupaas.ai. api_key is the API key you copy from the console.
 provider "gpupaas" {
   endpoint = "https://console.gpupaas.ai"
   api_key  = var.gpupaas_api_key
+
+  # Optional. The organization the key acts in: its id or its exact, case-sensitive name. Leave it out with an
+  # organization-level API key; a partner-level key must set it (GPUPAAS_ORGANIZATION_ID).
+  # organization_id = "my-organization"
+
+  # Optional. Time limit for one API request (default 30s). Raise it for very large clusters (GPUPAAS_REQUEST_TIMEOUT).
+  # request_timeout = "90s"
+
+  # Optional. Skip TLS verification: test environments with self-signed certificates only (GPUPAAS_INSECURE).
+  # insecure = true
 }
 
 variable "gpupaas_api_key" {
@@ -48,4 +58,3 @@ variable "gpupaas_api_key" {
 - `insecure` (Boolean) Skip TLS certificate verification. Intended only for test environments with self-signed certificates. Falls back to `GPUPAAS_INSECURE` (`true`/`1`). Defaults to `false`.
 - `organization_id` (String) Organization the API key acts in: its id or its exact, case-sensitive name, sent as the `X-Organization-ID` header. Leave it unset with an organization-level API key, which is bound to its organization (the platform ignores the value for such a key). A partner-level API key is not bound to an organization and must set it; the organization must belong to the key's partner. Falls back to `GPUPAAS_ORGANIZATION_ID`.
 - `request_timeout` (String) Time limit for one API request, as a duration such as `90s` or `2m`. Defaults to `30s`. Raise it for very large clusters, whose responses take longer. It limits a single request: how long an operation may run is set by the `timeouts` block of each resource. Falls back to `GPUPAAS_REQUEST_TIMEOUT`.
-- `token` (String, Sensitive, Deprecated) Deprecated: use `api_key`. The old name of the same value. Falls back to `GPUPAAS_API_KEY`, then `GPUPAAS_TOKEN`.

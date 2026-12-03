@@ -7,9 +7,8 @@ data "gpupaas_kubernetes_sku" "k8s" {
 # The workspace (team-a) and the SSH key (cluster-key) must exist: create them with the gpupaas_workspace and
 # gpupaas_ssh_key resources, or in the console.
 
-# A one-node cluster. Leave out what the profile already decides (SKU, image, networking,
-# blueprint): the provider fills them from the profile and Terraform shows what the platform
-# picked as computed attributes.
+# A one-node cluster. The datacenter (location), SKU, image, network and a key or password are required;
+# the CNI, blueprint and pod/service ranges come from the profile and show as computed attributes.
 resource "gpupaas_kubernetes_cluster" "demo" {
   metadata = {
     name      = "demo-cluster"
@@ -19,16 +18,18 @@ resource "gpupaas_kubernetes_cluster" "demo" {
 
   spec = {
     profile_name       = data.gpupaas_kubernetes_sku.k8s.name
-    kubernetes_version = "1.36" # the platform resolves the latest patch; change it to upgrade
+    kubernetes_version = "1.36"       # the platform resolves the latest patch; change it to upgrade
+    location           = "default-dc" # one of the profile's datacenters; all nodes are placed here
 
     control_plane = {
-      node_count = 1             # 1, or 3 for high availability; fixed once the cluster exists
-      ssh_key    = "cluster-key" # the name of an SSH key resource, never the key itself
+      node_count = 1              # 1, or 3 for high availability; fixed once the cluster exists
+      sku_name   = "bmaas-test-1" # one of the profile's SKUs
+      os_image   = "ubuntu-26"    # one of the profile's images
+      ssh_key    = "cluster-key"  # the name of an SSH key resource, never the key itself
       # user_password = var.node_password # the alternative to ssh_key; the platform never returns it
 
-      # Controllers that place nodes per pool need a VPC and subnet for every pool. The network is fixed
-      # once the pool exists.
-      # network = { vpc = "vpc-a", subnet = "subnet-control" }
+      # The network is fixed once the group exists.
+      network = { vpc = "vpc-a", subnet = "subnet-control" }
     }
 
     # Add, remove or resize pools by editing this list. Pools are identified by name.
@@ -38,6 +39,7 @@ resource "gpupaas_kubernetes_cluster" "demo" {
     #     node_count  = 2
     #     sku_name    = "bmaas-test-1"
     #     sku_type    = "BMAAS"
+    #     os_image    = "ubuntu-26"
     #     network     = { vpc = "vpc-a", subnet = "subnet-gpu", security_group = "workers" }
     #     # Pools upgrade on their own: raising spec.kubernetes_version moves the control plane only. To upgrade this pool,
     #     # name the next minor version (never above the control plane, never more than three below it). Left out, it stays.
@@ -55,6 +57,7 @@ resource "gpupaas_kubernetes_cluster" "demo" {
     #     node_count        = 2
     #     sku_name          = "vm-small"
     #     sku_type          = "VMAAS"
+    #     os_image          = "ubuntu-26"
     #     boot_disk_size_gb = 60 # virtual-machine pools only, fixed after creation
     #     network           = { vpc = "vpc-a", subnet = "subnet-cpu" }
     #   },
@@ -79,6 +82,22 @@ resource "gpupaas_kubernetes_cluster" "demo" {
     delete = "30m"
   }
 }
+
+# Upgrading the cluster: control plane first, then each worker pool. Controllers that keep a version per pool
+# upgrade the two independently. Always one minor version at a time, never a downgrade; a pool is never above
+# the control plane. Read the targets from status.available_kubernetes_versions (output "upgrade_targets" below).
+#
+# 1. Control plane only: raise spec.kubernetes_version. The worker pools stay where they are.
+#      spec = { kubernetes_version = "1.36", ... }                 # was "1.35"
+#
+# 2. One worker pool: set that pool's own kubernetes_version to the next minor version, to at most the
+#    control plane's version. Other pools are not touched.
+#      worker_pools = [{ name = "gpu-pool", kubernetes_version = "1.36", ... }]
+#
+# 3. The whole cluster in one apply: raise spec.kubernetes_version and set the same version on every pool.
+#
+# status.kubernetes_version shows what the control plane runs, and each worker_pools[].kubernetes_version
+# shows what that pool runs.
 
 output "kubernetes_version" {
   description = "Exact version the cluster runs."
