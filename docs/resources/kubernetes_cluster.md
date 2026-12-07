@@ -22,7 +22,7 @@ data "gpupaas_kubernetes_sku" "k8s" {
 # The workspace (team-a) and the SSH key (cluster-key) must exist: create them with the gpupaas_workspace and
 # gpupaas_ssh_key resources, or in the console.
 
-# A one-node cluster. The datacenter (location), SKU, image, network and a key or password are required;
+# A one-node cluster. The datacenter (location), SKU, image, network and an SSH key are required;
 # the CNI, blueprint and pod/service ranges come from the profile and show as computed attributes.
 resource "gpupaas_kubernetes_cluster" "demo" {
   metadata = {
@@ -40,12 +40,25 @@ resource "gpupaas_kubernetes_cluster" "demo" {
       node_count = 1              # 1, or 3 for high availability; fixed once the cluster exists
       sku_name   = "bmaas-test-1" # one of the profile's SKUs
       os_image   = "ubuntu-26"    # one of the profile's images
-      ssh_key    = "cluster-key"  # the name of an SSH key resource, never the key itself
-      # user_password = var.node_password # the alternative to ssh_key; the platform never returns it
+      ssh_key    = "cluster-key"  # the name of an SSH key resource; installed on every node of the cluster
 
-      # The network is fixed once the group exists.
-      network = { vpc = "vpc-a", subnet = "subnet-control" }
+      # The network is fixed once the group exists. security_group is optional.
+      network = { vpc = "vpc-a", subnet = "subnet-control", security_group = "control" }
+
+      # Optional. Labels, annotations and taints of the control-plane nodes, as on a worker pool.
+      # labels = { role = "control" }
+
+      # Optional. Keep workloads off the control plane. The cluster then needs at least one worker pool.
+      # dedicated = true
+
+      # Optional. Extra arguments and volumes (YAML text) of the control-plane components.
+      # component_overrides = {
+      #   kube_apiserver = { extra_args = { audit-log-maxage = "7" } }
+      # }
     }
+
+    # Optional. Extra kubelet arguments for every node of the cluster.
+    # kubelet = { extra_args = { maxpods = "100" } }
 
     # Add, remove or resize pools by editing this list. Pools are identified by name.
     # worker_pools = [
@@ -144,7 +157,6 @@ output "node_addresses" {
 
 ### Optional
 
-- `force_destroy` (Boolean) For partner-level and super administrators only (the `PARTNER_ADMIN` and `SUPER_ADMIN` roles, that is, users with ops-console access). Other users must leave it unset: the platform rejects a forced delete from them. Removes the cluster record even if the platform cannot tear down its infrastructure (`DELETE ...?force=true`). Set it only after checking that no machines are left behind.
 - `redeploy_trigger` (String) Forces the cluster to be redeployed with the configuration as it is now. Set it, or change it, to any string (a timestamp such as `2026-12-02T15:04:05Z` is the usual choice): the next apply sends the full configuration to the platform again and waits for the run, even when nothing else changed. Use it after a failed day-2 operation: the platform keeps the requested configuration, so the plan shows no changes although the cluster is not what you asked for. Changing the value again does it again; the same value does nothing. Removing the attribute does not redeploy. Do not set it to a value that changes on every plan (such as `timestamp()`), which would redeploy on every apply, and do not use it while an operation is still running. It has no effect on a create.
 - `timeouts` (Attributes) Time limits as durations such as `45m`. Defaults: create 60m, update 60m, delete 30m. (see [below for nested schema](#nestedatt--timeouts))
 
@@ -248,6 +260,7 @@ Optional:
 - `blueprint` (Attributes) Blueprint applied to the cluster. Defaults to the profile's blueprint. (see [below for nested schema](#nestedatt--spec--blueprint))
 - `contract_term` (String) Billing contract term in months (`0` is on demand). Must be one the profile allows.
 - `extra_cloud_init` (String, Sensitive) Shell commands run when each node of the cluster is bootstrapped, **base64-encoded**: the API takes it encoded and the provider sends it as written. Encode it in the configuration, for example `base64encode(file("init.sh"))`; a value that is not valid base64 fails the plan. Write only the commands, **without a shebang line** (`#!/bin/bash`): the platform adds the shebang itself and places your commands and its own command after it, so a shebang of your own makes the user data fail and the plan refuses it. It is a script, not a cloud-config document. This differs from the `user_data` of a VM or bare-metal instance, which is plain text. It is one value for the whole cluster: the platform has no per-node or per-pool user data. Leave it out to keep the SKU default.
+- `kubelet` (Attributes) Kubelet settings of every node of the cluster. (see [below for nested schema](#nestedatt--spec--kubelet))
 - `networking` (Attributes) Network settings. Defaults come from the profile. Controllers of release v3.1.41 and later place nodes per pool and clear the cluster-level `vpc` and `subnet`: set `network` on each pool instead. (see [below for nested schema](#nestedatt--spec--networking))
 - `tags` (Map of String) Tags for the cluster.
 - `worker_pools` (Attributes List) Worker node pools. Add, remove or resize pools by editing this list; pools are identified by `name`. (see [below for nested schema](#nestedatt--spec--worker_pools))
@@ -261,17 +274,21 @@ Required:
 - `node_count` (Number) Number of control-plane nodes: `1`, or `3` for high availability. It cannot change once the cluster exists.
 - `os_image` (String) Operating system image, one of the profile's images. Changing it on an existing pool re-images the pool's nodes (a rolling replacement).
 - `sku_name` (String) Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them.
+- `ssh_key` (String) Name of an existing SSH key resource of the workspace to install on every node of the cluster (the control plane and all worker pools); an inline public key is not accepted. This is the way to log in to the nodes: there is no password attribute. The platform installs it when the cluster is created and cannot change it afterwards, so naming another key replaces the cluster. Changing the public key of the `gpupaas_ssh_key` resource does not.
 
 Optional:
 
+- `annotations` (Map of String) Kubernetes annotations of the group's nodes. The map replaces the group's annotations.
 - `assign_public_ip` (Boolean) Give the nodes a public IP. The platform assigns public IPs to all worker nodes or to none, so every worker pool must carry the same value.
 - `boot_disk_size_gb` (Number) Boot disk of each node in GB, for pools of virtual machines only (bare-metal pools refuse it). It must lie inside the range of the compute SKU. Fixed once the pool exists.
+- `component_overrides` (Attributes) Customize the control-plane components. Arguments set outside Terraform (in the console) are kept. (see [below for nested schema](#nestedatt--spec--control_plane--component_overrides))
 - `datacenter` (String) Datacenter of the nodes. Nodes are always placed in the cluster's `spec.location`, so leave this out (or set it equal to `spec.location`): a per-pool datacenter is not supported.
+- `dedicated` (Boolean) Dedicate the control plane: workloads do not run on it, so the cluster needs at least one worker pool (the plan fails with none).
+- `labels` (Map of String) Kubernetes labels of the group's nodes. The map replaces the group's labels.
 - `name` (String) Name of the control-plane group.
 - `scaling_mode` (String) Scaling mode; the control plane is always `manual`.
 - `sku_type` (String) `BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU.
-- `ssh_key` (String) Name of an existing SSH key resource of the workspace to install on the nodes; an inline public key is not accepted. The platform installs one key per cluster: when pools name different keys, the control plane's key is used.
-- `user_password` (String, Sensitive) Login password of the nodes (alternative to `ssh_key`). The platform never returns it, so Terraform cannot detect a change made elsewhere. After an `import`, a configured password counts as a change and is sent on the next apply, which redeploys the cluster.
+- `taints` (Attributes List) Kubernetes taints of the group's nodes. The list replaces the group's taints. (see [below for nested schema](#nestedatt--spec--control_plane--taints))
 
 Read-Only:
 
@@ -290,6 +307,59 @@ Optional:
 - `security_group` (String) Name of a security group for the nodes. The platform does not check that it exists.
 
 
+<a id="nestedatt--spec--control_plane--component_overrides"></a>
+### Nested Schema for `spec.control_plane.component_overrides`
+
+Optional:
+
+- `kube_apiserver` (Attributes) Extra arguments and volumes of the kube-apiserver. (see [below for nested schema](#nestedatt--spec--control_plane--component_overrides--kube_apiserver))
+- `kube_controller_manager` (Attributes) Extra arguments and volumes of the kube-controller-manager. (see [below for nested schema](#nestedatt--spec--control_plane--component_overrides--kube_controller_manager))
+- `kube_scheduler` (Attributes) Extra arguments and volumes of the kube-scheduler. (see [below for nested schema](#nestedatt--spec--control_plane--component_overrides--kube_scheduler))
+
+<a id="nestedatt--spec--control_plane--component_overrides--kube_apiserver"></a>
+### Nested Schema for `spec.control_plane.component_overrides.kube_apiserver`
+
+Optional:
+
+- `extra_args` (Map of String) Extra command-line arguments, flag name (without dashes) to value.
+- `extra_volume_mounts` (String) Extra volume mounts, as YAML text, in the form the platform stores them.
+- `extra_volumes` (String) Extra volumes, as YAML text, in the form the platform stores them.
+
+
+<a id="nestedatt--spec--control_plane--component_overrides--kube_controller_manager"></a>
+### Nested Schema for `spec.control_plane.component_overrides.kube_controller_manager`
+
+Optional:
+
+- `extra_args` (Map of String) Extra command-line arguments, flag name (without dashes) to value.
+- `extra_volume_mounts` (String) Extra volume mounts, as YAML text, in the form the platform stores them.
+- `extra_volumes` (String) Extra volumes, as YAML text, in the form the platform stores them.
+
+
+<a id="nestedatt--spec--control_plane--component_overrides--kube_scheduler"></a>
+### Nested Schema for `spec.control_plane.component_overrides.kube_scheduler`
+
+Optional:
+
+- `extra_args` (Map of String) Extra command-line arguments, flag name (without dashes) to value.
+- `extra_volume_mounts` (String) Extra volume mounts, as YAML text, in the form the platform stores them.
+- `extra_volumes` (String) Extra volumes, as YAML text, in the form the platform stores them.
+
+
+
+<a id="nestedatt--spec--control_plane--taints"></a>
+### Nested Schema for `spec.control_plane.taints`
+
+Required:
+
+- `effect` (String) `NoSchedule`, `PreferNoSchedule` or `NoExecute`.
+- `key` (String)
+
+Optional:
+
+- `value` (String)
+
+
 
 <a id="nestedatt--spec--blueprint"></a>
 ### Nested Schema for `spec.blueprint`
@@ -298,6 +368,14 @@ Optional:
 
 - `name` (String)
 - `version` (String)
+
+
+<a id="nestedatt--spec--kubelet"></a>
+### Nested Schema for `spec.kubelet`
+
+Optional:
+
+- `extra_args` (Map of String) Extra kubelet arguments, flag name (without dashes) to value, for example `maxpods = "100"`. Arguments set outside Terraform are kept.
 
 
 <a id="nestedatt--spec--networking"></a>
@@ -326,19 +404,17 @@ Required:
 
 Optional:
 
-- `annotations` (Map of String) Kubernetes annotations of the pool's nodes. The map replaces the pool's annotations.
+- `annotations` (Map of String) Kubernetes annotations of the group's nodes. The map replaces the group's annotations.
 - `assign_public_ip` (Boolean) Give the nodes a public IP. The platform assigns public IPs to all worker nodes or to none, so every worker pool must carry the same value.
 - `boot_disk_size_gb` (Number) Boot disk of each node in GB, for pools of virtual machines only (bare-metal pools refuse it). It must lie inside the range of the compute SKU. Fixed once the pool exists.
 - `datacenter` (String) Datacenter of the nodes. Nodes are always placed in the cluster's `spec.location`, so leave this out (or set it equal to `spec.location`): a per-pool datacenter is not supported.
 - `kubernetes_version` (String) Kubernetes version of the pool's nodes, for example `1.35` (the platform resolves the latest patch) or `v1.35.4`. A pool is upgraded on its own: set this to the next minor version. A pool is never above the control plane (`spec.kubernetes_version`), never more than three minor versions below it, moves one minor version at a time and never down. Left out, the pool stays at the version it runs (shown here), so raising `spec.kubernetes_version` upgrades the control plane only; to upgrade the whole cluster, set the pool versions in the same apply. A new pool is created at the control plane's version. Needs a controller that keeps a version per pool.
-- `labels` (Map of String) Kubernetes labels of the pool's nodes. The map replaces the pool's labels.
+- `labels` (Map of String) Kubernetes labels of the group's nodes. The map replaces the group's labels.
 - `max_nodes` (Number) Largest size of an automatic pool. Only with `scaling_mode = "automatic"`.
 - `min_nodes` (Number) Smallest size of an automatic pool. Only with `scaling_mode = "automatic"`.
 - `scaling_mode` (String) `manual` (a fixed `node_count`, the default) or `automatic` (between `min_nodes` and `max_nodes`).
 - `sku_type` (String) `BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU.
-- `ssh_key` (String) Name of an existing SSH key resource of the workspace to install on the nodes; an inline public key is not accepted. The platform installs one key per cluster: when pools name different keys, the control plane's key is used.
-- `taints` (Attributes List) Kubernetes taints of the pool's nodes. The list replaces the pool's taints. (see [below for nested schema](#nestedatt--spec--worker_pools--taints))
-- `user_password` (String, Sensitive) Login password of the nodes (alternative to `ssh_key`). The platform never returns it, so Terraform cannot detect a change made elsewhere. After an `import`, a configured password counts as a change and is sent on the next apply, which redeploys the cluster.
+- `taints` (Attributes List) Kubernetes taints of the group's nodes. The list replaces the group's taints. (see [below for nested schema](#nestedatt--spec--worker_pools--taints))
 
 <a id="nestedatt--spec--worker_pools--network"></a>
 ### Nested Schema for `spec.worker_pools.network`

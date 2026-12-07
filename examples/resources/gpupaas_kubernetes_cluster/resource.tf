@@ -7,7 +7,7 @@ data "gpupaas_kubernetes_sku" "k8s" {
 # The workspace (team-a) and the SSH key (cluster-key) must exist: create them with the gpupaas_workspace and
 # gpupaas_ssh_key resources, or in the console.
 
-# A one-node cluster. The datacenter (location), SKU, image, network and a key or password are required;
+# A one-node cluster. The datacenter (location), SKU, image, network and an SSH key are required;
 # the CNI, blueprint and pod/service ranges come from the profile and show as computed attributes.
 resource "gpupaas_kubernetes_cluster" "demo" {
   metadata = {
@@ -25,12 +25,25 @@ resource "gpupaas_kubernetes_cluster" "demo" {
       node_count = 1              # 1, or 3 for high availability; fixed once the cluster exists
       sku_name   = "bmaas-test-1" # one of the profile's SKUs
       os_image   = "ubuntu-26"    # one of the profile's images
-      ssh_key    = "cluster-key"  # the name of an SSH key resource, never the key itself
-      # user_password = var.node_password # the alternative to ssh_key; the platform never returns it
+      ssh_key    = "cluster-key"  # the name of an SSH key resource; installed on every node of the cluster
 
-      # The network is fixed once the group exists.
-      network = { vpc = "vpc-a", subnet = "subnet-control" }
+      # The network is fixed once the group exists. security_group is optional.
+      network = { vpc = "vpc-a", subnet = "subnet-control", security_group = "control" }
+
+      # Optional. Labels, annotations and taints of the control-plane nodes, as on a worker pool.
+      # labels = { role = "control" }
+
+      # Optional. Keep workloads off the control plane. The cluster then needs at least one worker pool.
+      # dedicated = true
+
+      # Optional. Extra arguments and volumes (YAML text) of the control-plane components.
+      # component_overrides = {
+      #   kube_apiserver = { extra_args = { audit-log-maxage = "7" } }
+      # }
     }
+
+    # Optional. Extra kubelet arguments for every node of the cluster.
+    # kubelet = { extra_args = { maxpods = "100" } }
 
     # Add, remove or resize pools by editing this list. Pools are identified by name.
     # worker_pools = [
